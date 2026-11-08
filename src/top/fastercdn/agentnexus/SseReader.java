@@ -1,0 +1,53 @@
+package top.fastercdn.agentnexus;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+
+/** Reads a text/event-stream (no Android dependencies, so it can be tested on the JVM). */
+final class SseReader {
+    interface Handler { void onEvent(String event, String data) throws IOException; }
+
+    private SseReader() {}
+
+    /** Calls handler for every event until the stream ends or fails. */
+    static void read(InputStream in, Handler handler) throws IOException {
+        BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+        String event = "message";
+        StringBuilder data = new StringBuilder();
+        String line;
+        while ((line = r.readLine()) != null) {
+            if (line.isEmpty()) { // end of one event
+                if (data.length() > 0) {
+                    handler.onEvent(event, data.toString());
+                }
+                event = "message";
+                data.setLength(0);
+            } else if (line.startsWith(":")) {
+                // comment (keep-alive ping)
+            } else if (line.startsWith("event:")) {
+                event = line.substring(6).trim();
+            } else if (line.startsWith("data:")) {
+                if (data.length() > 0) data.append('\n');
+                String d = line.substring(5);
+                data.append(d.startsWith(" ") ? d.substring(1) : d);
+            }
+        }
+    }
+
+    /** "1.2.10" vs "1.2.9": positive if a is newer. Non-numeric parts count as 0. */
+    static int compareVersions(String a, String b) {
+        String[] x = a.split("\\."), y = b.split("\\.");
+        for (int i = 0; i < Math.max(x.length, y.length); i++) {
+            int p = i < x.length ? num(x[i]) : 0, q = i < y.length ? num(y[i]) : 0;
+            if (p != q) return Integer.compare(p, q);
+        }
+        return 0;
+    }
+
+    private static int num(String s) {
+        try { return Integer.parseInt(s.replaceAll("[^0-9].*$", "")); } catch (NumberFormatException e) { return 0; }
+    }
+}

@@ -1,0 +1,291 @@
+package top.fastercdn.agentnexus;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.DownloadManager;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.URLUtil;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
+/** The AgentNexus web UI in a WebView, plus the bits a browser tab cannot do. */
+public class MainActivity extends Activity {
+    private static final int REQ_FILES = 1, REQ_MIC = 2, REQ_NOTIFY = 3;
+
+    private WebView web;
+    private ValueCallback<Uri[]> fileCallback;
+    private PermissionRequest pendingMic;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        if (Nexus.server(this).isEmpty()) {
+            startActivity(new Intent(this, SetupActivity.class));
+            finish();
+            return;
+        }
+        NotifyService.createChannels(this);
+        web = new WebView(this);
+        setContentView(web);
+        setup(web);
+        if (b != null) web.restoreState(b);
+        else web.loadUrl(target(getIntent()));
+        askNotificationPermission();
+        NotifyService.start(this);
+        checkUpdate(false);
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (web == null) return;
+        if (i.getBooleanExtra("reload", false) || i.hasExtra("path")) web.loadUrl(target(i));
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); if (web != null) web.saveState(out); }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        CookieManager.getInstance().flush(); // so the service sees a fresh login
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (web != null && Nexus.cookie(this) != null && NotifyService.connectedSince == 0) NotifyService.kick(this);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web != null && web.canGoBack()) web.goBack();
+        else moveTaskToBack(true); // keep the page (and its state) alive
+    }
+
+    private String target(Intent i) {
+        String path = i == null ? null : i.getStringExtra("path");
+        if (path == null || !path.startsWith("/")) path = "/";
+        return Nexus.server(this) + path;
+    }
+
+    private void setup(WebView w) {
+        WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setAllowFileAccess(false);
+        s.setUserAgentString(s.getUserAgentString() + " " + Nexus.userAgent());
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, false);
+        w.addJavascriptInterface(new Bridge(), "AgentNexusApp");
+
+        w.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                Uri u = req.getUrl();
+                String origin = Nexus.normalize(u.toString());
+                if (origin.equals(Nexus.server(MainActivity.this))) return false; // our pages stay inside
+                try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (ActivityNotFoundException ignored) {}
+                return true;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                CookieManager.getInstance().flush();
+                if (Nexus.cookie(MainActivity.this) != null && NotifyService.connectedSince == 0) NotifyService.kick(MainActivity.this);
+            }
+        });
+
+        w.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                if (fileCallback != null) fileCallback.onReceiveValue(null);
+                fileCallback = cb;
+                Intent pick = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                String[] types = params.getAcceptTypes();
+                if (types != null && types.length > 0 && !types[0].isEmpty()) pick.putExtra(Intent.EXTRA_MIME_TYPES, types);
+                try {
+                    startActivityForResult(Intent.createChooser(pick, "选择文件"), REQ_FILES);
+                } catch (ActivityNotFoundException e) {
+                    fileCallback = null;
+                    return false;
+                }
+                return true;
+            }
+
+            @Override
+            public void onPermissionRequest(PermissionRequest req) {
+                boolean mic = false;
+                for (String r : req.getResources()) if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) mic = true;
+                if (!mic) { req.deny(); return; }
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    req.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                } else {
+                    pendingMic = req;
+                    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+                }
+            }
+        });
+
+        w.setDownloadListener((url, ua, disposition, mime, length) -> {
+            try {
+                String name = URLUtil.guessFileName(url, disposition, mime);
+                DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url))
+                        .addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url))
+                        .addRequestHeader("User-Agent", ua)
+                        .setTitle(name)
+                        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+                ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+                Toast.makeText(this, "开始下载：" + name, Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "下载失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int req, int result, Intent data) {
+        if (req != REQ_FILES || fileCallback == null) { super.onActivityResult(req, result, data); return; }
+        Uri[] uris = null;
+        if (result == RESULT_OK && data != null) {
+            if (data.getClipData() != null) {
+                uris = new Uri[data.getClipData().getItemCount()];
+                for (int i = 0; i < uris.length; i++) uris[i] = data.getClipData().getItemAt(i).getUri();
+            } else if (data.getData() != null) {
+                uris = new Uri[]{data.getData()};
+            }
+        }
+        fileCallback.onReceiveValue(uris);
+        fileCallback = null;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] results) {
+        if (req == REQ_MIC && pendingMic != null) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) pendingMic.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+            else pendingMic.deny();
+            pendingMic = null;
+        } else if (req == REQ_NOTIFY) {
+            askBatteryOnce();
+        }
+    }
+
+    private void askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+        } else {
+            askBatteryOnce();
+        }
+    }
+
+    /** Without this, many phones stop the background connection after a while. */
+    private void askBatteryOnce() {
+        if (Nexus.prefs(this).getBoolean("askedBattery", false) || ignoringBattery()) return;
+        Nexus.prefs(this).edit().putBoolean("askedBattery", true).apply();
+        new AlertDialog.Builder(this)
+                .setTitle("保持后台连接")
+                .setMessage("为了在锁屏和后台也能收到授权请求，请允许 AgentNexus 不受电池优化限制。部分手机还需要在系统设置里允许「自启动」。")
+                .setPositiveButton("去设置", (d, w) -> openBatterySettings())
+                .setNegativeButton("以后再说", null)
+                .show();
+    }
+
+    private boolean ignoringBattery() {
+        PowerManager pm = getSystemService(PowerManager.class);
+        return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+    }
+
+    private void openBatterySettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+        }
+    }
+
+    private void openNotificationSettings() {
+        startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+    }
+
+    /** Looks for a newer app release (at most once a day unless asked). */
+    private void checkUpdate(boolean manual) {
+        long last = Nexus.prefs(this).getLong("updateChecked", 0);
+        if (!manual && System.currentTimeMillis() - last < 24 * 3600 * 1000L) return;
+        new Thread(() -> {
+            String msg = null, apk = null, ver = null;
+            try {
+                String body = Nexus.getText(this, "/v1/releases/android" + (manual ? "?refresh=1" : ""));
+                JSONObject latest = body == null ? null : new JSONObject(body).optJSONObject("latest");
+                Nexus.prefs(this).edit().putLong("updateChecked", System.currentTimeMillis()).apply();
+                if (latest == null) msg = body == null ? "需要先登录" : "还没有发布过 App 的版本";
+                else {
+                    ver = latest.optString("version");
+                    if (SseReader.compareVersions(ver, Nexus.VERSION) > 0) apk = latest.optString("apkUrl");
+                    else msg = "已是最新版 " + Nexus.VERSION;
+                }
+            } catch (Exception e) {
+                msg = "检查更新失败：" + e.getMessage();
+            }
+            final String m = msg, url = apk, v = ver;
+            runOnUiThread(() -> {
+                if (url != null && !isFinishing()) {
+                    new AlertDialog.Builder(this).setTitle("App 有新版本 " + v)
+                            .setMessage("当前 " + Nexus.VERSION + "。下载安装包后点开即可升级（需要允许安装未知来源应用）。")
+                            .setPositiveButton("下载", (d, w) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))))
+                            .setNegativeButton("以后", null).show();
+                } else if (manual && m != null) {
+                    Toast.makeText(this, m, Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "nexus-update").start();
+    }
+
+    /** window.AgentNexusApp in the page. Called on a WebView thread. */
+    private class Bridge {
+        @JavascriptInterface public String version() { return Nexus.VERSION; }
+
+        @JavascriptInterface public String status() {
+            try {
+                return new JSONObject()
+                        .put("version", Nexus.VERSION)
+                        .put("server", Nexus.server(MainActivity.this))
+                        .put("state", NotifyService.state)
+                        .put("connected", NotifyService.connectedSince > 0)
+                        .put("notifications", Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+                        .put("battery", ignoringBattery())
+                        .toString();
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+
+        @JavascriptInterface public void openNotificationSettings() { runOnUiThread(MainActivity.this::openNotificationSettings); }
+        @JavascriptInterface public void openBatterySettings() { runOnUiThread(MainActivity.this::openBatterySettings); }
+        @JavascriptInterface public void checkUpdate() { runOnUiThread(() -> MainActivity.this.checkUpdate(true)); }
+        @JavascriptInterface public void reconnect() { NotifyService.kick(MainActivity.this); }
+        @JavascriptInterface public void changeServer() {
+            runOnUiThread(() -> startActivity(new Intent(MainActivity.this, SetupActivity.class)));
+        }
+    }
+}
