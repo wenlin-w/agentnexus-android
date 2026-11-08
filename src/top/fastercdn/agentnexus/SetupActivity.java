@@ -68,7 +68,7 @@ public class SetupActivity extends Activity {
         go.setBackground(bg);
         go.setOnClickListener(v -> connect());
         box.addView(go, new LinearLayout.LayoutParams(-1, dp(48)));
-        setContentView(box);
+        Insets.wrap(this, box);
     }
 
     private void connect() {

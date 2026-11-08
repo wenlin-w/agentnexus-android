@@ -45,7 +45,7 @@ public class MainActivity extends Activity {
         }
         NotifyService.createChannels(this);
         web = new WebView(this);
-        setContentView(web);
+        Insets.wrap(this, web);
         setup(web);
         if (b != null) web.restoreState(b);
         else web.loadUrl(target(getIntent()));
