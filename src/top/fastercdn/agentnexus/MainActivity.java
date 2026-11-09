@@ -63,6 +63,26 @@ public class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); if (web != null) web.saveState(out); }
 
+    private android.net.ConnectivityManager.NetworkCallback netCallback;
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        netCallback = new android.net.ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(android.net.Network n) { runOnUiThread(MainActivity.this::resumePage); }
+        };
+        try { getSystemService(android.net.ConnectivityManager.class).registerDefaultNetworkCallback(netCallback); } catch (Exception e) { netCallback = null; }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (netCallback != null) {
+            try { getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(netCallback); } catch (Exception ignored) {}
+            netCallback = null;
+        }
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
@@ -73,6 +93,12 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (web != null && Nexus.cookie(this) != null && NotifyService.connectedSince == 0) NotifyService.kick(this);
+        resumePage();
+    }
+
+    /** Lets the page catch up: its connection may have died while the app was in the background. */
+    private void resumePage() {
+        if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('nexus-resume'))", null);
     }
 
     @Override
