@@ -63,6 +63,21 @@ public class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); if (web != null) web.saveState(out); }
 
+    private Speaker speaker;
+
+    private synchronized Speaker speaker() {
+        if (speaker == null) speaker = new Speaker(this, (run, state) -> runOnUiThread(() -> {
+            if (web != null) web.evaluateJavascript("window.dispatchEvent(new CustomEvent('nexus-tts',{detail:{run:" + run + ",state:'" + state + "'}}))", null);
+        }));
+        return speaker;
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (speaker != null) speaker.shutdown();
+        super.onDestroy();
+    }
+
     private android.net.ConnectivityManager.NetworkCallback netCallback;
 
     @Override
@@ -289,7 +304,11 @@ public class MainActivity extends Activity {
 
     /** window.AgentNexusApp in the page. Called on a WebView thread. */
     private class Bridge {
-        @JavascriptInterface public String version() { return Nexus.VERSION; }
+        /** Read text aloud; see Speaker. Returns the run id the nexus-tts event will carry. */
+        @JavascriptInterface public int speak(String json) { return speaker().speak(json); }
+        @JavascriptInterface public void stopSpeaking() { if (speaker != null) speaker.stop(); }
+
+    @JavascriptInterface public String version() { return Nexus.VERSION; }
 
         @JavascriptInterface public String status() {
             try {
