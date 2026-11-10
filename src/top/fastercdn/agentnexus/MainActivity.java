@@ -47,8 +47,10 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         Insets.wrap(this, web);
         setup(web);
-        if (b != null) web.restoreState(b);
-        else web.loadUrl(target(getIntent()));
+        // the page restores itself from the server; WebView.saveState() is
+        // not used: its bundle can pass the ~1 MB limit, and then Android
+        // kills the app as soon as another screen covers it
+        web.loadUrl(target(getIntent()));
         askNotificationPermission();
         NotifyService.start(this);
         checkUpdate(false);
@@ -61,7 +63,6 @@ public class MainActivity extends Activity {
         if (i.getBooleanExtra("reload", false) || i.hasExtra("path")) web.loadUrl(target(i));
     }
 
-    @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); if (web != null) web.saveState(out); }
 
     private Speaker speaker;
 
