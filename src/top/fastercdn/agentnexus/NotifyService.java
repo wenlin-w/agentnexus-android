@@ -80,6 +80,7 @@ public class NotifyService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        CrashLog.install(this);
         createChannels(this);
         goForeground("正在连接…");
         running = true;

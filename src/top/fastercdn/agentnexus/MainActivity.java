@@ -38,6 +38,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        CrashLog.install(this);
         if (Nexus.server(this).isEmpty()) {
             startActivity(new Intent(this, SetupActivity.class));
             finish();
@@ -51,6 +52,7 @@ public class MainActivity extends Activity {
         // not used: its bundle can pass the ~1 MB limit, and then Android
         // kills the app as soon as another screen covers it
         web.loadUrl(target(getIntent()));
+        showCrashLog();
         askNotificationPermission();
         NotifyService.start(this);
         checkUpdate(false);
@@ -129,6 +131,30 @@ public class MainActivity extends Activity {
         return Nexus.server(this) + path;
     }
 
+    /** What made the app stop last time, for the user to copy and report. */
+    private void showCrashLog() {
+        final String log = CrashLog.take(this);
+        if (log == null) return;
+        android.widget.TextView tv = new android.widget.TextView(this);
+        tv.setText(log);
+        tv.setTextIsSelectable(true);
+        tv.setTextSize(11);
+        tv.setTypeface(android.graphics.Typeface.MONOSPACE);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        tv.setPadding(pad, pad / 2, pad, 0);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(tv);
+        new AlertDialog.Builder(this).setTitle("App 上次运行时出了问题")
+                .setMessage("把下面的信息复制给开发者，可以帮忙找到原因：")
+                .setView(sv)
+                .setPositiveButton("复制", (d, w) -> {
+                    android.content.ClipboardManager cm = getSystemService(android.content.ClipboardManager.class);
+                    if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("AgentNexus crash", log));
+                    Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("关闭", null).show();
+    }
+
     private void setup(WebView w) {
         WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);
@@ -141,6 +167,23 @@ public class MainActivity extends Activity {
         w.addJavascriptInterface(new Bridge(), "AgentNexusApp");
 
         w.setWebViewClient(new WebViewClient() {
+            // The page runs in a separate renderer process, which Android may
+            // kill (e.g. while another screen covers the app). Unhandled, that
+            // takes the whole app down; instead put in a fresh WebView.
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail d) {
+                CrashLog.append(MainActivity.this, "网页渲染进程退出（" + (d.didCrash() ? "崩溃" : "被系统回收") + "），已重新加载");
+                android.view.ViewGroup parent = (android.view.ViewGroup) view.getParent();
+                if (parent != null) parent.removeView(view);
+                view.destroy();
+                if (view != web || parent == null || isFinishing() || isDestroyed()) return true;
+                web = new WebView(MainActivity.this);
+                setup(web);
+                parent.addView(web, new android.widget.FrameLayout.LayoutParams(-1, -1));
+                web.loadUrl(target(getIntent()));
+                return true;
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
