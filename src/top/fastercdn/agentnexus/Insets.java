@@ -28,6 +28,10 @@ final class Insets {
         int bar = night(a) ? 0xff171a20 : 0xffffffff; // --panel in app.css (dark / light)
         root.setBackgroundColor(bar);
         root.addView(content, new FrameLayout.LayoutParams(-1, -1));
+        // first, so the window has its decor view: before that,
+        // getInsetsController() throws on Android 16 (a NullPointerException
+        // inside PhoneWindow)
+        a.setContentView(root);
         Window w = a.getWindow();
         if (Build.VERSION.SDK_INT >= 30) {
             w.setDecorFitsSystemWindows(false);
@@ -37,7 +41,7 @@ final class Insets {
                 v.setPadding(s.left, s.top, s.right, Math.max(s.bottom, ime.bottom));
                 return WindowInsets.CONSUMED;
             });
-            WindowInsetsController c = w.getInsetsController();
+            WindowInsetsController c = w.getDecorView().getWindowInsetsController();
             if (c != null) {
                 int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
                 c.setSystemBarsAppearance(night(a) ? 0 : light, light);
@@ -47,7 +51,6 @@ final class Insets {
             w.setNavigationBarColor(bar);
             if (night(a)) w.getDecorView().setSystemUiVisibility(0);
         }
-        a.setContentView(root);
         root.requestApplyInsets();
         return root;
     }
