@@ -44,4 +44,4 @@ CI 从仓库的 Actions secrets 读取同一个密钥：
 echo 1.0.1 > android/VERSION && git commit -am "Android 1.0.1" && git tag android-v1.0.1 && git push origin main android-v1.0.1
 ```
 
-`.gitea/workflows/android.yml` 会构建、签名并发布一个 Gitea **预发行版**（附 APK 和 SHA256SUMS）。用预发行是为了不影响 `releases/download/latest/…` 这些安装链接，它们要一直指向最新的主服务版本。App 和主服务都按标签区分两类版本。
+`.gitea/workflows/android.yml` 会构建、签名，并在下载仓库 git.vipnexus.ai/bill/agentnexus 发布一个**预发行版**（附 APK 和 SHA256SUMS）。用预发行是为了不影响 `releases/download/latest/…` 这些安装链接，它们要一直指向最新的主服务版本。App 和主服务都按标签区分两类版本。
