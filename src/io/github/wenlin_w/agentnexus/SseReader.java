@@ -37,14 +37,21 @@ final class SseReader {
         }
     }
 
-    /** "1.2.10" vs "1.2.9": positive if a is newer. Non-numeric parts count as 0. */
+    /** "1.2.10" vs "1.2.9": positive if a is newer. Non-numeric parts count as 0;
+     *  a release sorts after its release candidates (1.2.3-rc1), rc2 after rc1. */
     static int compareVersions(String a, String b) {
-        String[] x = a.split("\\."), y = b.split("\\.");
+        String[] pa = a.split("-", 2), pb = b.split("-", 2);
+        String[] x = pa[0].split("\\."), y = pb[0].split("\\.");
         for (int i = 0; i < Math.max(x.length, y.length); i++) {
             int p = i < x.length ? num(x[i]) : 0, q = i < y.length ? num(y[i]) : 0;
             if (p != q) return Integer.compare(p, q);
         }
-        return 0;
+        String ra = pa.length > 1 ? pa[1] : "", rb = pb.length > 1 ? pb[1] : "";
+        if (ra.equals(rb)) return 0;
+        if (ra.isEmpty()) return 1;
+        if (rb.isEmpty()) return -1;
+        int c = Integer.compare(num(ra.replaceAll("^[^0-9]*", "")), num(rb.replaceAll("^[^0-9]*", "")));
+        return c != 0 ? c : ra.compareTo(rb);
     }
 
     private static int num(String s) {

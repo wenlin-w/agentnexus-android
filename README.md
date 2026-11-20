@@ -10,7 +10,7 @@
 
 Android 8.0（API 26）以上。需要主服务 v0.5.6 以上（有 `/v1/notify/stream` 和 `/v1/releases/android`）。
 
-这个仓库是 [agentnexus](../agentnexus) 的子项目，挂在它的 `android/` 目录下（git submodule）：`git clone --recurse-submodules` 主仓库时会一起取下来；也可以单独 clone 这个仓库来构建。
+这个仓库是 [agentnexus](https://github.com/wenlin-w/agentnexus) 的子项目，挂在它的 `android/` 目录下（git submodule）：`git clone --recurse-submodules` 主仓库时会一起取下来；也可以单独 clone 这个仓库来构建。
 
 ## 应用标识
 
@@ -24,7 +24,7 @@ App 的版本号单独计算，写在 `VERSION`（x.y.z），versionCode = x×10
 
 ## 构建
 
-不用 Gradle，直接调用 SDK 里的工具（`build.sh`：aapt2 → javac → d8 → zipalign → apksigner），所以在 2 GB 内存的机器上也能构建，CI 也在 na2 上跑。
+不用 Gradle，直接调用 SDK 里的工具（`build.sh`：aapt2 → javac → d8 → zipalign → apksigner），所以在 2 GB 内存的机器上也能构建。
 
 ```bash
 # 一次性：JDK 17 和 Android SDK（约 450 MB）
@@ -32,25 +32,34 @@ sudo apt-get install -y openjdk-17-jdk-headless
 # 下载 commandlinetools-linux-*.zip 解压到 /opt/android-sdk/cmdline-tools/latest，然后
 /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk "platforms;android-35" "build-tools;35.0.0"
 
-./build.sh           # → build/agentnexus-<version>.apk（在主仓库里也可以 make android）
+./build.sh              # → build/agentnexus-<version>.apk（在主仓库里也可以 make android）
+UNSIGNED=1 ./build.sh   # → build/agentnexus-<version>-unsigned.apk（不签名，交给别处签）
 ```
 
-## 签名
-
-签名密钥**不在仓库里**：第一次构建时自动生成在 `~/.config/agentnexus/android-release.jks`，密码在同目录的 `android-release.pass`。**一定要备份这两个文件**：以后每个版本都必须用同一个密钥签名，换了密钥，手机会拒绝覆盖安装（只能卸载重装）。
-
-CI 从这个仓库的 Actions secrets 读取同一个密钥和发布用的 token：
-
-| Secret | 内容 |
-|---|---|
-| `ANDROID_KEYSTORE_B64` | `base64 -w0 ~/.config/agentnexus/android-release.jks` |
-| `ANDROID_KEYSTORE_PASS` | `cat ~/.config/agentnexus/android-release.pass` |
-| `VIPNEXUS_TOKEN` | git.vipnexus.ai 上 bill 的 token（write:repository），发布用 |
+自己构建时，签名密钥第一次构建时自动生成在 `~/.config/agentnexus/android-release.jks`，密码在同目录的 `android-release.pass`。自己签名的 App 不能覆盖安装官方发布的版本（反过来也一样），只能卸载重装。
 
 ## 发布
 
+正式版的签名密钥只在 GitHub 上：仓库 Settings → Environments 里的 `release` 环境（建议设成需要审批，并且只允许 `v*` 标签使用），两个 secret：
+
+| Secret | 内容 |
+|---|---|
+| `ANDROID_KEYSTORE_B64` | `base64 -w0 android-release.jks` |
+| `ANDROID_KEYSTORE_PASS` | 密钥的密码 |
+
+**密钥一定要离线备份**：以后每个版本都必须用同一个密钥签名，换了密钥，手机会拒绝覆盖安装（只能卸载重装）。
+
+开发在私有仓库里进行，打标签就发布（私有仓库的 `.gitea/workflows/release.yml` → `scripts/github.sh` → 这里的 `.github/workflows/release.yml`）：
+
 ```bash
-echo 1.1.1 > VERSION && git commit -am "Android 1.1.1" && git tag v1.1.1 && git push origin main v1.1.1
+# 预发布版（rc）：在私有仓库构建不签名的 APK，只把它推到 GitHub 的 rc 分支；GitHub 签名后发布为 pre-release
+git tag v1.2.0-rc1 && git push origin v1.2.0-rc1
+# 正式版：VERSION 要和标签一致；源码（完整历史）推到 GitHub 的 main，GitHub 构建、签名，发布为 latest
+echo 1.2.0 > VERSION && git commit -am "Android 1.2.0" && git tag v1.2.0 && git push origin main v1.2.0
 ```
 
-`.gitea/workflows/release.yml` 会构建、签名、发布（附 APK 和 SHA256SUMS）。现在已经部署的主服务还在 git.vipnexus.ai/bill/agentnexus 找 `android-v*` 的预发行版，所以暂时发布到那里；以后正式版改为发布到 GitHub。发布之后，在主仓库里把 `android` 子项目的指针移到这个标签并提交。
+预发布版和正式版的 versionCode 相同（由 `VERSION` 算出），所以正式版可以直接覆盖安装 rc。主服务只有开了 `--release-prerelease` 才会把 rc 提供给 App。
+
+私有仓库需要 secret `GH_TOKEN`：对 wenlin-w/agentnexus-android 有 contents:write 的 GitHub token。
+
+正式版发布之后，在主仓库里把 `android` 子项目的指针移到这个标签并提交（主仓库发布正式版时会检查子项目指向的提交 GitHub 上已经有了）。
