@@ -1,4 +1,4 @@
-package top.fastercdn.agentnexus;
+package io.github.wenlin_w.agentnexus;
 
 import android.Manifest;
 import android.app.Activity;
@@ -55,7 +55,32 @@ public class MainActivity extends Activity {
         showCrashLog();
         askNotificationPermission();
         NotifyService.start(this);
-        checkUpdate(false);
+        if (!askRemoveOldApp()) checkUpdate(false);
+    }
+
+    /** The app's package name before 1.1.0: to Android that one is another app. */
+    private static final String OLD_PACKAGE = "top.fastercdn.agentnexus";
+
+    /** Asks to remove the app from before 1.1.0 while it is installed: it would
+     *  keep its own notification connection (every notification twice) and
+     *  keep offering this version as an upgrade. */
+    private boolean askRemoveOldApp() {
+        try {
+            getPackageManager().getPackageInfo(OLD_PACKAGE, 0);
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+        new AlertDialog.Builder(this).setTitle("请卸载旧版 App")
+                .setMessage("从 1.1.0 起 App 换了应用标识，手机上还装着的旧版（1.0.x）成了另一个 App：它会把每条通知再发一遍，还会一直提示升级。卸载它不影响这个新版。")
+                .setPositiveButton("卸载旧版", (d, w) -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + OLD_PACKAGE)));
+                    } catch (ActivityNotFoundException e) {
+                        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + OLD_PACKAGE)));
+                    }
+                })
+                .setNegativeButton("以后", null).show();
+        return true;
     }
 
     @Override

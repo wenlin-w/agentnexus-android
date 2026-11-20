@@ -37,9 +37,9 @@ fi
 export ANDROID_KEYSTORE_PASS
 
 OUT=build
-rm -rf "$OUT"; mkdir -p "$OUT/gen/top/fastercdn/agentnexus" "$OUT/classes" "$OUT/dex"
-cat > "$OUT/gen/top/fastercdn/agentnexus/BuildInfo.java" <<JAVA
-package top.fastercdn.agentnexus;
+rm -rf "$OUT"; mkdir -p "$OUT/gen/io/github/wenlin_w/agentnexus" "$OUT/classes" "$OUT/dex"
+cat > "$OUT/gen/io/github/wenlin_w/agentnexus/BuildInfo.java" <<JAVA
+package io.github.wenlin_w.agentnexus;
 final class BuildInfo { static final String VERSION = "$VERSION"; private BuildInfo() {} }
 JAVA
 

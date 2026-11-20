@@ -1,4 +1,4 @@
-package top.fastercdn.agentnexus;
+package io.github.wenlin_w.agentnexus;
 
 import java.io.BufferedReader;
 import java.io.IOException;

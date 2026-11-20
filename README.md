@@ -10,9 +10,17 @@
 
 Android 8.0（API 26）以上。需要主服务 v0.5.6 以上（有 `/v1/notify/stream` 和 `/v1/releases/android`）。
 
+这个仓库是 [agentnexus](../agentnexus) 的子项目，挂在它的 `android/` 目录下（git submodule）：`git clone --recurse-submodules` 主仓库时会一起取下来；也可以单独 clone 这个仓库来构建。
+
+## 应用标识
+
+applicationId 是 `io.github.wenlin_w.agentnexus`（1.1.0 起）。1.0.x 用的是 `top.fastercdn.agentnexus`，对 Android 来说那是另一个 App，不能覆盖升级：装了 1.1.0 以后，它发现旧版还在，就会提示卸载旧版（旧版会把每条通知再发一遍，还会一直提示升级）。新版需要重新填一次服务器地址、登录。
+
+**以后不要再改 applicationId**，否则又要所有人卸载重装。
+
 ## 版本
 
-App 的版本号单独计算，写在 `VERSION`（x.y.z），versionCode = x×10000 + y×100 + z。发布用 `android-vX.Y.Z` 标签，和主服务的 `vX.Y.Z` 互不影响。
+App 的版本号单独计算，写在 `VERSION`（x.y.z），versionCode = x×10000 + y×100 + z。发布用 `vX.Y.Z` 标签，和 `VERSION` 一致。
 
 ## 构建
 
@@ -24,24 +32,25 @@ sudo apt-get install -y openjdk-17-jdk-headless
 # 下载 commandlinetools-linux-*.zip 解压到 /opt/android-sdk/cmdline-tools/latest，然后
 /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk "platforms;android-35" "build-tools;35.0.0"
 
-make android        # → android/build/agentnexus-<version>.apk
+./build.sh           # → build/agentnexus-<version>.apk（在主仓库里也可以 make android）
 ```
 
 ## 签名
 
 签名密钥**不在仓库里**：第一次构建时自动生成在 `~/.config/agentnexus/android-release.jks`，密码在同目录的 `android-release.pass`。**一定要备份这两个文件**：以后每个版本都必须用同一个密钥签名，换了密钥，手机会拒绝覆盖安装（只能卸载重装）。
 
-CI 从仓库的 Actions secrets 读取同一个密钥：
+CI 从这个仓库的 Actions secrets 读取同一个密钥和发布用的 token：
 
 | Secret | 内容 |
 |---|---|
 | `ANDROID_KEYSTORE_B64` | `base64 -w0 ~/.config/agentnexus/android-release.jks` |
 | `ANDROID_KEYSTORE_PASS` | `cat ~/.config/agentnexus/android-release.pass` |
+| `VIPNEXUS_TOKEN` | git.vipnexus.ai 上 bill 的 token（write:repository），发布用 |
 
 ## 发布
 
 ```bash
-echo 1.0.1 > android/VERSION && git commit -am "Android 1.0.1" && git tag android-v1.0.1 && git push origin main android-v1.0.1
+echo 1.1.1 > VERSION && git commit -am "Android 1.1.1" && git tag v1.1.1 && git push origin main v1.1.1
 ```
 
-`.gitea/workflows/android.yml` 会构建、签名，并在下载仓库 git.vipnexus.ai/bill/agentnexus 发布一个**预发行版**（附 APK 和 SHA256SUMS）。用预发行是为了不影响 `releases/download/latest/…` 这些安装链接，它们要一直指向最新的主服务版本。App 和主服务都按标签区分两类版本。
+`.gitea/workflows/release.yml` 会构建、签名、发布（附 APK 和 SHA256SUMS）。现在已经部署的主服务还在 git.vipnexus.ai/bill/agentnexus 找 `android-v*` 的预发行版，所以暂时发布到那里；以后正式版改为发布到 GitHub。发布之后，在主仓库里把 `android` 子项目的指针移到这个标签并提交。

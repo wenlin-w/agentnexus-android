@@ -1,4 +1,4 @@
-package top.fastercdn.agentnexus;
+package io.github.wenlin_w.agentnexus;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;

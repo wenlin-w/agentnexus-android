@@ -1,4 +1,4 @@
-package top.fastercdn.agentnexus;
+package io.github.wenlin_w.agentnexus;
 
 import android.app.Activity;
 import android.content.res.Configuration;
