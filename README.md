@@ -52,13 +52,15 @@ UNSIGNED=1 ./build.sh   # → build/agentnexus-<version>-unsigned.apk（不签�
 开发在私有仓库里进行，打标签就发布（私有仓库的 `.gitea/workflows/release.yml` → `scripts/github.sh` → 这里的 `.github/workflows/release.yml`）：
 
 ```bash
-# 预发布版（rc）：在私有仓库构建不签名的 APK，只把它推到 GitHub 的 rc 分支；GitHub 签名后发布为 pre-release
+# 开发版（dev）：在私有仓库构建不签名的 APK，只把它推到 GitHub 的 dev 分支；GitHub 签名后发布为 pre-release
+git tag v1.2.0-dev1 && git push origin v1.2.0-dev1
+# 候选版（rc）：源码（完整历史）推到 GitHub 的 rc 分支，GitHub 构建、签名，发布为 pre-release
 git tag v1.2.0-rc1 && git push origin v1.2.0-rc1
-# 正式版：VERSION 要和标签一致；源码（完整历史）推到 GitHub 的 main，GitHub 构建、签名，发布为 latest
+# 稳定版：VERSION 要和标签一致；源码（完整历史）推到 GitHub 的 main，GitHub 构建、签名，发布为 latest
 echo 1.2.0 > VERSION && git commit -am "Android 1.2.0" && git tag v1.2.0 && git push origin main v1.2.0
 ```
 
-预发布版和正式版的 versionCode 相同（由 `VERSION` 算出），所以正式版可以直接覆盖安装 rc。主服务只有开了 `--release-prerelease` 才会把 rc 提供给 App。
+三种的 versionCode 相同（由 `VERSION` 算出），所以候选版能覆盖安装开发版，稳定版能覆盖安装两者。主服务的升级通道（`--release-channel`）决定提供哪些给 App：stable 只有稳定版，rc 加上候选版，dev 全部。
 
 私有仓库需要 secret `GH_TOKEN`：对 wenlin-w/agentnexus-android 有 contents:write 的 GitHub token。
 

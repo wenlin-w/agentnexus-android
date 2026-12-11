@@ -38,7 +38,8 @@ final class SseReader {
     }
 
     /** "1.2.10" vs "1.2.9": positive if a is newer. Non-numeric parts count as 0;
-     *  a release sorts after its release candidates (1.2.3-rc1), rc2 after rc1. */
+     *  a release sorts after its release candidates (1.2.3-rc1), which sort
+     *  after its development builds (1.2.3-dev4); rc2 after rc1. */
     static int compareVersions(String a, String b) {
         String[] pa = a.split("-", 2), pb = b.split("-", 2);
         String[] x = pa[0].split("\\."), y = pb[0].split("\\.");
@@ -50,6 +51,8 @@ final class SseReader {
         if (ra.equals(rb)) return 0;
         if (ra.isEmpty()) return 1;
         if (rb.isEmpty()) return -1;
+        boolean xa = ra.startsWith("rc"), xb = rb.startsWith("rc");
+        if (xa != xb) return xa ? 1 : -1;
         int c = Integer.compare(num(ra.replaceAll("^[^0-9]*", "")), num(rb.replaceAll("^[^0-9]*", "")));
         return c != 0 ? c : ra.compareTo(rb);
     }

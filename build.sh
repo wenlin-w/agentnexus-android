@@ -5,8 +5,9 @@
 #   UNSIGNED=1 ./build.sh     → build/agentnexus-<version>-unsigned.apk (aligned,
 #                               for signing elsewhere)
 #
-# VERSION holds x.y.z; VERSION_NAME may extend it for a release candidate
-# (1.2.0-rc1: same versionCode, so the release installs over it).
+# VERSION holds x.y.z; VERSION_NAME may extend it for a development build or
+# a release candidate (1.2.0-dev1, 1.2.0-rc1: the same versionCode, so the
+# next one and the release install over it).
 #
 # Needs JDK 17 and an Android SDK with platforms;android-35 and build-tools;35.0.0
 # (ANDROID_HOME, default /opt/android-sdk). Signing key (never in the repo):

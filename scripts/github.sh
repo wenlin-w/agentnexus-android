@@ -2,17 +2,24 @@
 # Publishes a tag of this repository to GitHub. Development happens in a
 # private repository; its CI runs this when a tag is pushed.
 #
-#   scripts/github.sh source TAG        a release (vX.Y.Z): its source goes to
-#                                       GitHub's main and is tagged TAG there;
-#                                       GitHub Actions builds and publishes it
-#   scripts/github.sh rc TAG [FILE…]    a release candidate (vX.Y.Z-rcN): the
-#                                       source stays private. TAG points to a
-#                                       commit of the branch "rc" that holds
-#                                       RC.md (the notes), LICENSE, .github/ and
-#                                       FILEs (e.g. an unsigned APK, which
-#                                       GitHub Actions signs and publishes)
+# Three kinds of release:
+#   vX.Y.Z      stable: built on GitHub from the source
+#   vX.Y.Z-rcN  release candidate: built on GitHub from the source, a
+#               pre-release
+#   vX.Y.Z-devN development build: built here, only the files published
+#
+#   scripts/github.sh source TAG        stable or rc: the source goes to
+#                                       GitHub (stable: main; rc: the branch
+#                                       "rc") and is tagged TAG there; GitHub
+#                                       Actions builds and publishes it
+#   scripts/github.sh dev TAG [FILE…]   a development build: the source stays
+#                                       private. TAG points to a commit of the
+#                                       branch "dev" that holds DEV.md (the
+#                                       notes), LICENSE, .github/ and FILEs
+#                                       (e.g. an unsigned APK, which GitHub
+#                                       Actions signs and publishes)
 #   scripts/github.sh release TAG FILE… publishes FILEs as the pre-release TAG
-#                                       (after "rc"; nothing to sign)
+#                                       (after "dev"; nothing to sign)
 #
 # Environment:
 #   GH_REPO   owner/name on GitHub, e.g. wenlin-w/agentnexus
@@ -22,7 +29,7 @@
 #             commits keep their ids, which a submodule pointer needs)
 set -eu
 : "${GH_REPO:?}" "${GH_TOKEN:?}"
-cmd="${1:?usage: scripts/github.sh source|rc|release TAG [FILE…]}"
+cmd="${1:?usage: scripts/github.sh source|dev|release TAG [FILE…]}"
 TAG="${2:?tag}"
 shift 2
 GH_TOKEN=$(printf %s "$GH_TOKEN" | tr -d ' \t\r\n')
@@ -36,11 +43,21 @@ json() { python3 -I -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 
 git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || { echo "no tag $TAG" >&2; exit 1; }
 
-# notes: the commits since the previous release (a release candidate: since
-# the previous tag of any kind)
+# kind TAG: stable, rc or dev
+kind() {
+  case "$1" in
+    *-rc[0-9]*) echo rc ;;
+    *-*) echo dev ;;
+    *) echo stable ;;
+  esac
+}
+
+# notes: the commits since the previous release of the same kind or a more
+# stable one (a dev build: since the previous tag of any kind)
 notes() {
-  case "$TAG" in
-    *-*) prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$TAG^" 2>/dev/null || true) ;;
+  case "$(kind "$TAG")" in
+    dev) prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$TAG^" 2>/dev/null || true) ;;
+    rc) prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-dev*' "$TAG^" 2>/dev/null || true) ;;
     *) prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' "$TAG^" 2>/dev/null || true) ;;
   esac
   n=$(git log --no-merges --format='- %s' "${prev:+$prev..}$TAG")
@@ -80,22 +97,37 @@ check_submodules() {
 
 case "$cmd" in
 source)
-  case "$TAG" in *-*) echo "$TAG is a release candidate: use rc" >&2; exit 1 ;; esac
+  k=$(kind "$TAG")
+  [ "$k" != dev ] || { echo "$TAG is a development build: use dev" >&2; exit 1; }
+  branch=main
+  [ "$k" = rc ] && branch=rc
   [ -z "$(remote_tag)" ] || { echo "GitHub already has $TAG" >&2; exit 1; }
   check_submodules
   if [ "${SQUASH:-}" = 1 ]; then
     as_owner
-    parent=$(gh_head main)
+    # stable on top of main; a release candidate on top of the rc branch, or
+    # of main for the first of them
+    parent=$(gh_head "$branch")
+    [ -n "$parent" ] || parent=$(gh_head main)
     commit=$(notes | { printf '%s\n\n' "$TAG"; cat; } | git commit-tree "$TAG^{tree}" ${parent:+-p "$parent"})
+    head=$commit
   else
     commit=$(git rev-parse "$TAG^{commit}")
+    head=$commit
+    # the branch must only move forward (no force push): when GitHub's has
+    # other history (the old files-only release candidates), the branch gets
+    # a merge on top of it with TAG's tree; the tag is TAG's own commit
+    old=$(gh_head "$branch")
+    if [ -n "$old" ] && ! git merge-base --is-ancestor "$old" "$commit"; then
+      as_owner
+      head=$(printf '%s\n' "$TAG" | git commit-tree "$TAG^{tree}" -p "$old" -p "$commit")
+    fi
   fi
-  gh_git push -q "$URL" "$commit:refs/heads/main" "$commit:refs/tags/$TAG"
-  echo "pushed $TAG ($commit) to github.com/$GH_REPO; GitHub Actions publishes the release"
+  gh_git push -q "$URL" "$head:refs/heads/$branch" "$commit:refs/tags/$TAG"
+  echo "pushed $TAG ($commit) to the $branch branch of github.com/$GH_REPO; GitHub Actions publishes the release"
   ;;
-rc)
-  case "$TAG" in *-*) ;; *) echo "$TAG is not a release candidate: use source" >&2; exit 1 ;; esac
-  [ -z "$(remote_tag)" ] || { echo "GitHub already has $TAG" >&2; exit 1; }
+dev)
+  [ "$(kind "$TAG")" = dev ] || { echo "$TAG is not a development build: use source" >&2; exit 1; }
   as_owner
   idx=$(mktemp) && trap 'rm -f "$idx"' EXIT
   export GIT_INDEX_FILE="$idx"
@@ -103,26 +135,56 @@ rc)
   for p in LICENSE .github; do
     git ls-tree -r "$TAG" -- "$p" | git update-index --index-info
   done
-  { printf '# %s\n\n这是预发布版本（release candidate），这里只有发布用的文件；源码随正式版公开。\n\nA release candidate: this branch holds only what is published; the source comes with the release.\n\n' "$TAG"; notes; } |
-    git hash-object -w --stdin | xargs -I{} git update-index --add --cacheinfo 100644,{},RC.md
+  { printf '# %s\n\n这是开发版（development build），这里只有发布用的文件；源码随候选版和稳定版公开。\n\nA development build: this branch holds only what is published; the source comes with the release candidates and releases.\n\n' "$TAG"; notes; } |
+    git hash-object -w --stdin | xargs -I{} git update-index --add --cacheinfo 100644,{},DEV.md
   for f in "$@"; do
     git update-index --add --cacheinfo "100644,$(git hash-object -w "$f"),$(basename "$f")"
   done
-  parent=$(gh_head rc)
-  commit=$(printf '%s\n' "$TAG" | git commit-tree "$(git write-tree)" ${parent:+-p "$parent"})
+  tree=$(git write-tree)
   unset GIT_INDEX_FILE
-  gh_git push -q "$URL" "$commit:refs/heads/rc" "$commit:refs/tags/$TAG"
-  echo "pushed release candidate $TAG ($commit) to the rc branch of github.com/$GH_REPO"
+  # run again (after a failed "release"): GitHub has TAG already, fine if with the same files
+  if [ -n "$(remote_tag)" ]; then
+    gh_git fetch -q "$URL" "refs/tags/$TAG"
+    [ "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$tree" ] || { echo "GitHub already has $TAG, with other files" >&2; exit 1; }
+    echo "github.com/$GH_REPO already has development build $TAG"
+    exit 0
+  fi
+  parent=$(gh_head dev)
+  commit=$(printf '%s\n' "$TAG" | git commit-tree "$tree" ${parent:+-p "$parent"})
+  gh_git push -q "$URL" "$commit:refs/heads/dev" "$commit:refs/tags/$TAG"
+  echo "pushed development build $TAG ($commit) to the dev branch of github.com/$GH_REPO"
   ;;
 release)
   [ "$#" -gt 0 ] || { echo "no files to publish" >&2; exit 1; }
-  body=$(notes | python3 -I -c 'import json,sys; print(json.dumps({"tag_name": sys.argv[1], "name": sys.argv[1], "body": sys.stdin.read(), "draft": True, "prerelease": True, "make_latest": "false"}))' "$TAG")
-  id=$(api -X POST -d "$body" "$API/releases" | json 'd["id"]')
-  # a draft until every file is there: nobody sees a half-published release
+  # the draft a failed run left, if any: drafts are only found in the list
+  id=$(api "$API/releases?per_page=100" | json "next((str(r['id']) + (' draft' if r['draft'] else ' published') for r in d if r['tag_name'] == '$TAG'), '')")
+  case "$id" in
+    *published) echo "$TAG is already published on github.com/$GH_REPO" >&2; exit 1 ;;
+    *draft) id=${id% draft}; echo "continuing the draft release $TAG ($id)" ;;
+    *)
+      body=$(notes | python3 -I -c 'import json,sys; print(json.dumps({"tag_name": sys.argv[1], "name": sys.argv[1], "body": sys.stdin.read(), "draft": True, "prerelease": True, "make_latest": "false"}))' "$TAG")
+      id=$(api -X POST -d "$body" "$API/releases" | json 'd["id"]') ;;
+  esac
+  # asset NAME SIZE: "ok" when the release has NAME complete (SIZE bytes), else
+  # the id of a broken leftover NAME, or "" when there is none
+  asset() {
+    api "$API/releases/$id/assets?per_page=100" | json "next(('ok' if a['state'] == 'uploaded' and a['size'] == $2 else str(a['id']) for a in d if a['name'] == '$1'), '')"
+  }
+  # a draft until every file is there: nobody sees a half-published release.
+  # GitHub's upload server fails now and then (HTTP 500): each file is tried
+  # three times, a broken leftover deleted first
   for f in "$@"; do
-    echo "upload $(basename "$f")"
-    api -X POST -H 'Content-Type: application/octet-stream' --data-binary "@$f" \
-      "https://uploads.github.com/repos/$GH_REPO/releases/$id/assets?name=$(basename "$f")" >/dev/null
+    name=$(basename "$f") size=$(wc -c <"$f" | tr -d ' ')
+    for try in 1 2 3; do
+      a=$(asset "$name" "$size")
+      [ "$a" = ok ] && break
+      [ -z "$a" ] || api -X DELETE "$API/releases/assets/$a" >/dev/null
+      echo "upload $name"
+      api -X POST -H 'Content-Type: application/octet-stream' --data-binary "@$f" \
+        "https://uploads.github.com/repos/$GH_REPO/releases/$id/assets?name=$name" >/dev/null && break
+      [ "$try" = 3 ] && { echo "upload $name failed" >&2; exit 1; }
+      sleep $((try * 10))
+    done
   done
   api -X PATCH -d '{"draft": false}' "$API/releases/$id" >/dev/null
   echo "published pre-release $TAG on github.com/$GH_REPO"
