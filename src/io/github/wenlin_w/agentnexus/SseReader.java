@@ -8,25 +8,28 @@ import java.nio.charset.StandardCharsets;
 
 /** Reads a text/event-stream (no Android dependencies, so it can be tested on the JVM). */
 final class SseReader {
-    interface Handler { void onEvent(String event, String data) throws IOException; }
+    /** id: the event's id, or the last one an earlier event gave ("" if none). */
+    interface Handler { void onEvent(String event, String data, String id) throws IOException; }
 
     private SseReader() {}
 
     /** Calls handler for every event until the stream ends or fails. */
     static void read(InputStream in, Handler handler) throws IOException {
         BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-        String event = "message";
+        String event = "message", id = "";
         StringBuilder data = new StringBuilder();
         String line;
         while ((line = r.readLine()) != null) {
             if (line.isEmpty()) { // end of one event
                 if (data.length() > 0) {
-                    handler.onEvent(event, data.toString());
+                    handler.onEvent(event, data.toString(), id);
                 }
                 event = "message";
                 data.setLength(0);
             } else if (line.startsWith(":")) {
                 // comment (keep-alive ping)
+            } else if (line.startsWith("id:")) {
+                id = line.substring(3).trim();
             } else if (line.startsWith("event:")) {
                 event = line.substring(6).trim();
             } else if (line.startsWith("data:")) {

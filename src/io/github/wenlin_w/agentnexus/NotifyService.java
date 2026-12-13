@@ -158,6 +158,10 @@ public class NotifyService extends Service {
         HttpURLConnection h = Nexus.open(this, "/v1/notify/stream", "GET");
         h.setReadTimeout(75000); // the server pings every 25 s
         h.setRequestProperty("Accept", "text/event-stream");
+        // the last notification seen: the server sends what came after it
+        // (missed while reconnecting or asleep)
+        String last = Nexus.prefs(this).getString("noteLastId", "");
+        if (!last.isEmpty()) h.setRequestProperty("Last-Event-ID", last);
         conn = h;
         int code = h.getResponseCode();
         if (code == 401) {
@@ -167,12 +171,17 @@ public class NotifyService extends Service {
         }
         if (code != 200) throw new IOException("HTTP " + code);
         try (InputStream in = h.getInputStream()) {
-            SseReader.read(in, (event, data) -> {
+            SseReader.read(in, (event, data, id) -> {
                 if ("hello".equals(event)) {
                     connectedSince = System.currentTimeMillis();
                     setState("已连接到 " + h.getURL().getHost());
                 } else if ("note".equals(event)) {
                     try { show(new JSONObject(data)); } catch (Exception e) { Log.w(TAG, "bad note", e); }
+                    if (!id.isEmpty()) Nexus.prefs(this).edit().putString("noteLastId", id).apply();
+                } else if ("retract".equals(event)) { // answered elsewhere, or over
+                    try {
+                        getSystemService(NotificationManager.class).cancel(notificationId(new JSONObject(data).optString("tag")));
+                    } catch (Exception e) { Log.w(TAG, "bad retract", e); }
                 }
             });
         } finally {

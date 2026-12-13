@@ -30,7 +30,7 @@ final class Nexus {
     }
 
     static void setServer(Context c, String origin) {
-        prefs(c).edit().putString("server", origin).apply();
+        prefs(c).edit().putString("server", origin).remove("noteLastId").apply(); // (ids are the server's)
     }
 
     /** Normalizes user input to an origin: adds https://, drops path and trailing slash. */
