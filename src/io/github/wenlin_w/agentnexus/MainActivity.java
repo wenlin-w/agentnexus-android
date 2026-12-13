@@ -32,6 +32,7 @@ public class MainActivity extends Activity {
     private static final int REQ_FILES = 1, REQ_MIC = 2, REQ_NOTIFY = 3;
 
     private WebView web;
+    private android.widget.FrameLayout root;
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingMic;
 
@@ -46,7 +47,7 @@ public class MainActivity extends Activity {
         }
         NotifyService.createChannels(this);
         web = new WebView(this);
-        Insets.wrap(this, web);
+        root = Insets.wrap(this, web);
         setup(web);
         // the page restores itself from the server; WebView.saveState() is
         // not used: its bundle can pass the ~1 MB limit, and then Android
@@ -112,7 +113,12 @@ public class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         netCallback = new android.net.ConnectivityManager.NetworkCallback() {
-            @Override public void onAvailable(android.net.Network n) { runOnUiThread(MainActivity.this::resumePage); }
+            @Override public void onAvailable(android.net.Network n) {
+                runOnUiThread(() -> {
+                    if (errorView != null) retryLoad(); // the page never loaded: try again now
+                    else resumePage();
+                });
+            }
         };
         try { getSystemService(android.net.ConnectivityManager.class).registerDefaultNetworkCallback(netCallback); } catch (Exception e) { netCallback = null; }
     }
@@ -136,7 +142,8 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (web != null && Nexus.cookie(this) != null && NotifyService.connectedSince == 0) NotifyService.kick(this);
-        resumePage();
+        if (errorView != null) retryLoad();
+        else resumePage();
     }
 
     /** Lets the page catch up: its connection may have died while the app was in the background. */
@@ -148,6 +155,72 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (web != null && web.canGoBack()) web.goBack();
         else moveTaskToBack(true); // keep the page (and its state) alive
+    }
+
+    // ---------- the page didn't load ----------
+
+    private boolean mainFailed;
+    private android.view.View errorView;
+    private android.widget.TextView errorText;
+    private android.widget.Button retryButton;
+
+    /** Covers the WebView's error page with what went wrong and a way to load again. */
+    private void showLoadError(String why) {
+        if (root == null || isFinishing()) return;
+        String msg = "打不开 " + Nexus.server(this) + "\n（" + why + "）\n\n请检查网络；网络恢复后会自动重新加载。";
+        if (errorView != null) {
+            errorText.setText(msg);
+            retryButton.setEnabled(true);
+            retryButton.setText("重新加载");
+            return;
+        }
+        boolean night = Insets.night(this);
+        int fg = night ? 0xffe6e8eb : 0xff1f2328, muted = night ? 0xff9aa1ab : 0xff59636e;
+        int pad = (int) (24 * getResources().getDisplayMetrics().density);
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setGravity(android.view.Gravity.CENTER);
+        box.setPadding(pad, pad, pad, pad);
+        box.setBackgroundColor(night ? 0xff171a20 : 0xffffffff);
+        box.setClickable(true); // nothing reaches the error page below
+        android.widget.TextView title = new android.widget.TextView(this);
+        title.setText("连不上主服务");
+        title.setTextSize(20);
+        title.setTextColor(fg);
+        title.setGravity(android.view.Gravity.CENTER);
+        errorText = new android.widget.TextView(this);
+        errorText.setText(msg);
+        errorText.setTextSize(14);
+        errorText.setTextColor(muted);
+        errorText.setGravity(android.view.Gravity.CENTER);
+        errorText.setPadding(0, pad / 2, 0, pad);
+        retryButton = new android.widget.Button(this);
+        retryButton.setText("重新加载");
+        retryButton.setOnClickListener(v -> retryLoad());
+        android.widget.Button change = new android.widget.Button(this);
+        change.setText("更换服务器");
+        change.setOnClickListener(v -> startActivity(new Intent(this, SetupActivity.class)));
+        box.addView(title);
+        box.addView(errorText);
+        box.addView(retryButton);
+        box.addView(change);
+        errorView = box;
+        root.addView(box, new android.widget.FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void hideLoadError() {
+        if (errorView == null) return;
+        root.removeView(errorView);
+        errorView = null;
+        errorText = null;
+        retryButton = null;
+    }
+
+    private void retryLoad() {
+        if (web == null || errorView == null || !retryButton.isEnabled()) return;
+        retryButton.setEnabled(false);
+        retryButton.setText("正在加载…");
+        web.loadUrl(target(getIntent()));
     }
 
     private String target(Intent i) {
@@ -205,6 +278,7 @@ public class MainActivity extends Activity {
                 web = new WebView(MainActivity.this);
                 setup(web);
                 parent.addView(web, new android.widget.FrameLayout.LayoutParams(-1, -1));
+                if (errorView != null) errorView.bringToFront();
                 web.loadUrl(target(getIntent()));
                 return true;
             }
@@ -219,7 +293,30 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                if (view == web) mainFailed = false;
+            }
+
+            // The page itself couldn't be loaded (no network, the server
+            // down or restarting): WebView shows a bare error page with no
+            // way out, so cover it with one that can load again.
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest req, android.webkit.WebResourceError err) {
+                if (view != web || !req.isForMainFrame()) return;
+                mainFailed = true;
+                showLoadError(String.valueOf(err.getDescription()));
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest req, android.webkit.WebResourceResponse resp) {
+                if (view != web || !req.isForMainFrame() || resp.getStatusCode() < 500) return;
+                mainFailed = true;
+                showLoadError("HTTP " + resp.getStatusCode());
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
+                if (view == web && !mainFailed) hideLoadError();
                 CookieManager.getInstance().flush();
                 if (Nexus.cookie(MainActivity.this) != null && NotifyService.connectedSince == 0) NotifyService.kick(MainActivity.this);
             }
