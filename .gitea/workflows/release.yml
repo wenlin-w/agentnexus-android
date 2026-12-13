@@ -1,0 +1,49 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+
+# Publishes on GitHub (github.com/wenlin-w/agentnexus-android), see scripts/github.sh;
+# GitHub Actions signs and publishes (.github/workflows/release.yml):
+#   vX.Y.Z      stable: main's history up to the tag goes to GitHub's main as
+#               it is (the agentnexus repository's submodule pointer needs the
+#               same ids)
+#   vX.Y.Z-rcN  release candidate: the same, to GitHub's branch rc; built and
+#               signed there with VERSION_NAME=X.Y.Z-rcN
+#   vX.Y.Z-devN development build: built here, unsigned (VERSION_NAME=X.Y.Z-devN);
+#               only that APK goes to GitHub, the source stays here
+# Secret GH_TOKEN: a GitHub token with contents:write on wenlin-w/agentnexus-android.
+
+jobs:
+  release:
+    runs-on: build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: publish on GitHub
+        env:
+          GH_REPO: wenlin-w/agentnexus-android
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          TAG: ${{ gitea.ref_name }}
+        run: |
+          set -eu
+          [ -n "$GH_TOKEN" ] || { echo "secret GH_TOKEN is not set" >&2; exit 1; }
+          v=${TAG#v}
+          base=$(tr -d ' \n' < VERSION)
+          [ "${v%%-*}" = "$base" ] || { echo "tag $TAG does not match VERSION ($base)" >&2; exit 1; }
+          case "$TAG" in
+            *-rc[0-9]*)
+              UNSIGNED=1 VERSION_NAME="$v" ./build.sh # it must build; GitHub builds it again from the source
+              scripts/github.sh source "$TAG"
+              ;;
+            *-*)
+              UNSIGNED=1 VERSION_NAME="$v" ./build.sh
+              scripts/github.sh dev "$TAG" "build/agentnexus-$v-unsigned.apk"
+              ;;
+            *)
+              UNSIGNED=1 ./build.sh # it must build; GitHub builds it again from the source
+              scripts/github.sh source "$TAG"
+              ;;
+          esac

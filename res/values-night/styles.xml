@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- dark mode: dark bars with light icons until the page has loaded -->
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#5b5bd6</item>
+        <item name="android:colorAccent">#5b5bd6</item>
+        <item name="android:statusBarColor">#171a20</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:navigationBarColor">#171a20</item>
+        <item name="android:windowBackground">@color/night_bg</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>

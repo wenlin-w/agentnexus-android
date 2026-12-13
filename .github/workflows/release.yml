@@ -5,9 +5,11 @@ on:
 
 # Signs and publishes the app. The tag comes from the private development
 # repository (scripts/github.sh):
-#   vX.Y.Z      main's source: built here, published as the latest release
-#   vX.Y.Z-rcN  a commit of the branch "rc" holding the APK built there,
-#               unsigned: signed here, published as a pre-release
+#   vX.Y.Z      stable, main's source: built here, published as the latest release
+#   vX.Y.Z-rcN  release candidate, the source on the branch "rc": built here,
+#               published as a pre-release
+#   vX.Y.Z-devN development build, a commit of the branch "dev" holding the APK
+#               built there, unsigned: signed here, published as a pre-release
 # The signing key is in the environment "release" (Settings → Environments):
 #   ANDROID_KEYSTORE_B64   base64 of the keystore (android-release.jks)
 #   ANDROID_KEYSTORE_PASS  its password
@@ -34,10 +36,17 @@ jobs:
           set -eu
           v=${TAG#v}
           case "$TAG" in
+            *-rc[0-9]*)
+              [ "$(tr -d ' \n' < VERSION)" = "${v%%-*}" ] || { echo "tag $TAG does not match VERSION" >&2; exit 1; }
+              UNSIGNED=1 VERSION_NAME="$v" ./build.sh
+              mv "build/agentnexus-$v-unsigned.apk" unsigned.apk
+              prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-dev*' "$TAG^" 2>/dev/null || true)
+              git log --no-merges --format='- %s' "${prev:+$prev..}$TAG" > "$RUNNER_TEMP/notes.md"
+              ;;
             *-*)
               [ -f "agentnexus-$v-unsigned.apk" ] || { echo "$TAG has no agentnexus-$v-unsigned.apk" >&2; exit 1; }
               mv "agentnexus-$v-unsigned.apk" unsigned.apk
-              cp RC.md "$RUNNER_TEMP/notes.md"
+              cp DEV.md "$RUNNER_TEMP/notes.md"
               ;;
             *)
               [ "$(tr -d ' \n' < VERSION)" = "$v" ] || { echo "tag $TAG does not match VERSION" >&2; exit 1; }
