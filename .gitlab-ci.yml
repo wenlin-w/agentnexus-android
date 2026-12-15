@@ -1,0 +1,52 @@
+# CI of the development repository (gitlab.xiaoyu.ai/wangwenlin/agentnexus-android),
+# on the instance's shared runners.
+#
+# A tag v* publishes on GitHub (github.com/wenlin-w/agentnexus-android), see
+# scripts/github.sh; GitHub Actions signs and publishes
+# (.github/workflows/release.yml):
+#   vX.Y.Z      stable: main's history up to the tag goes to GitHub's main as
+#               it is (the agentnexus repository's submodule pointer needs the
+#               same ids)
+#   vX.Y.Z-rcN  release candidate: the same, to GitHub's branch rc; built and
+#               signed there with VERSION_NAME=X.Y.Z-rcN
+#   vX.Y.Z-devN development build: built here, unsigned (VERSION_NAME=X.Y.Z-devN);
+#               only that APK goes to GitHub, the source stays here
+#
+# CI/CD variable GH_TOKEN (masked, protected): a GitHub token with
+# contents:write on wenlin-w/agentnexus-android. Tags v* are protected, so
+# the release job sees it.
+
+image: ghcr.io/cirruslabs/android-sdk:35
+
+release:
+  stage: deploy
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+  variables:
+    GIT_DEPTH: 0 # scripts/github.sh pushes the history
+    GH_REPO: wenlin-w/agentnexus-android
+  before_script:
+    - yes | sdkmanager "platforms;android-35" "build-tools;35.0.0" >/dev/null
+    - command -v python3 >/dev/null || { apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 >/dev/null; }
+  script:
+    - set -eu
+    - '[ -n "${GH_TOKEN:-}" ] || { echo "CI/CD variable GH_TOKEN is not set (or the tag is not protected)" >&2; exit 1; }'
+    - |
+      TAG="$CI_COMMIT_TAG"
+      v=${TAG#v}
+      base=$(tr -d ' \n' < VERSION)
+      [ "${v%%-*}" = "$base" ] || { echo "tag $TAG does not match VERSION ($base)" >&2; exit 1; }
+      case "$TAG" in
+        *-rc[0-9]*)
+          UNSIGNED=1 VERSION_NAME="$v" ./build.sh # it must build; GitHub builds it again from the source
+          scripts/github.sh source "$TAG"
+          ;;
+        *-*)
+          UNSIGNED=1 VERSION_NAME="$v" ./build.sh
+          scripts/github.sh dev "$TAG" "build/agentnexus-$v-unsigned.apk"
+          ;;
+        *)
+          UNSIGNED=1 ./build.sh # it must build; GitHub builds it again from the source
+          scripts/github.sh source "$TAG"
+          ;;
+      esac
