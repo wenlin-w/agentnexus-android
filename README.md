@@ -49,7 +49,7 @@ UNSIGNED=1 ./build.sh   # → build/agentnexus-<version>-unsigned.apk（不签�
 
 **密钥一定要离线备份**：以后每个版本都必须用同一个密钥签名，换了密钥，手机会拒绝覆盖安装（只能卸载重装）。
 
-开发在私有仓库里进行，打标签就发布（私有仓库（gitlab.xiaoyu.ai）的 `.gitlab-ci.yml` → `scripts/github.sh` → 这里的 `.github/workflows/release.yml`）：
+开发在私有仓库里进行，打标签就发布（私有仓库（gitlab.xiaoyu.ai，镜像到 Gitea，在 Gitea 的 runner 上执行）的 `.gitea/workflows/release.yml` → `scripts/github.sh` → 这里的 `.github/workflows/release.yml`）：
 
 ```bash
 # 开发版（dev）：在私有仓库构建不签名的 APK，只把它推到 GitHub 的 dev 分支；GitHub 签名后发布为 pre-release
