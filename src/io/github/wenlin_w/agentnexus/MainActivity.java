@@ -35,6 +35,8 @@ public class MainActivity extends Activity {
     private android.widget.FrameLayout root;
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingMic;
+    /** True from /v1/oidc/login until the browser is back on a server page (AN-129). */
+    private boolean ssoInProgress;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -160,14 +162,18 @@ public class MainActivity extends Activity {
     // ---------- the page didn't load ----------
 
     private boolean mainFailed;
+    private String failedUrl;
     private android.view.View errorView;
     private android.widget.TextView errorText;
     private android.widget.Button retryButton;
 
     /** Covers the WebView's error page with what went wrong and a way to load again. */
-    private void showLoadError(String why) {
+    private void showLoadError(String url, String why) {
         if (root == null || isFinishing()) return;
-        String msg = "打不开 " + Nexus.server(this) + "\n（" + why + "）\n\n请检查网络；网络恢复后会自动重新加载。";
+        failedUrl = url;
+        String host = Nexus.normalize(url); // the page that failed: the server, or the sign-in provider
+        if (host.isEmpty()) host = Nexus.server(this);
+        String msg = "打不开 " + host + "\n（" + why + "）\n\n请检查网络；网络恢复后会自动重新加载。";
         if (errorView != null) {
             errorText.setText(msg);
             retryButton.setEnabled(true);
@@ -214,13 +220,15 @@ public class MainActivity extends Activity {
         errorView = null;
         errorText = null;
         retryButton = null;
+        failedUrl = null;
     }
 
     private void retryLoad() {
         if (web == null || errorView == null || !retryButton.isEnabled()) return;
         retryButton.setEnabled(false);
         retryButton.setText("正在加载…");
-        web.loadUrl(target(getIntent()));
+        String url = failedUrl;
+        web.loadUrl(url != null && !url.isEmpty() ? url : target(getIntent()));
     }
 
     private String target(Intent i) {
@@ -286,15 +294,39 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
-                String origin = Nexus.normalize(u.toString());
-                if (origin.equals(Nexus.server(MainActivity.this))) return false; // our pages stay inside
-                try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (ActivityNotFoundException ignored) {}
-                return true;
+                String url = u.toString();
+                boolean onServer = Nexus.normalize(url).equals(Nexus.server(MainActivity.this));
+                // AN-129: an external sign-in provider (OIDC / SSO) has to run in
+                // this WebView — the callback sets the session cookie here, where
+                // the app and its notification service read it; an external
+                // browser would keep the cookie to itself. While signing in (nobody
+                // logged in yet, or a /v1/oidc/… page started the flow) the
+                // provider's pages stay inside; once logged in and back on the
+                // server, other sites open in the browser as before. The rules are
+                // in WebViewNav (tested on a plain JVM).
+                int how = WebViewNav.decide(url, req.isForMainFrame(), onServer,
+                        Nexus.cookie(MainActivity.this) != null, ssoInProgress);
+                if (how == WebViewNav.EXTERNAL) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (ActivityNotFoundException ignored) {}
+                    return true;
+                }
+                if (req.isForMainFrame()) { // a subframe of the provider's page doesn't change the flow
+                    if (onServer) noteServerPage(url);
+                    else ssoInProgress = true;
+                }
+                return false;
+            }
+
+            /** A server page: /v1/oidc/… is the sign-in flow, any other page ends it. */
+            private void noteServerPage(String url) {
+                ssoInProgress = WebViewNav.oidcPage(url);
             }
 
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
-                if (view == web) mainFailed = false;
+                if (view != web) return;
+                mainFailed = false;
+                if (Nexus.normalize(url).equals(Nexus.server(MainActivity.this))) noteServerPage(url);
             }
 
             // The page itself couldn't be loaded (no network, the server
@@ -304,14 +336,14 @@ public class MainActivity extends Activity {
             public void onReceivedError(WebView view, WebResourceRequest req, android.webkit.WebResourceError err) {
                 if (view != web || !req.isForMainFrame()) return;
                 mainFailed = true;
-                showLoadError(String.valueOf(err.getDescription()));
+                showLoadError(req.getUrl().toString(), String.valueOf(err.getDescription()));
             }
 
             @Override
             public void onReceivedHttpError(WebView view, WebResourceRequest req, android.webkit.WebResourceResponse resp) {
                 if (view != web || !req.isForMainFrame() || resp.getStatusCode() < 500) return;
                 mainFailed = true;
-                showLoadError("HTTP " + resp.getStatusCode());
+                showLoadError(req.getUrl().toString(), "HTTP " + resp.getStatusCode());
             }
 
             @Override
